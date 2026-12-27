@@ -66,6 +66,9 @@ Everything in steps 1 to 4 is shared, except the camera and the call that runs a
 - **English only.** The model knows 18,708 characters. The decoder only allows printable ASCII, so a smudge can't
   become a character from another script.
 - **Vision's language correction is off.** It is made for prose, and labels are mostly codes.
+- **iOS lets the phone change lens.** An iPhone 16 Pro's main lens can't focus closer than 20 cm, so close barcodes
+  were a blur. The app uses the combined camera, which can switch to the ultra-wide lens up close.
+- **Barcodes get a second look on iOS.** Near its limit, Vision can miss a barcode one way up and read it on its side.
 - **Short barcodes can be misread.** On the tilted test label, the desktop reader (ZXing) also reports an EAN-8 that
   isn't there. A real app should accept only the formats it expects.
 

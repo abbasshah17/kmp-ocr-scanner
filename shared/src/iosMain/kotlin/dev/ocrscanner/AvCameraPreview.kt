@@ -41,7 +41,24 @@ import platform.AVFoundation.AVCaptureVideoOrientationPortrait
 import platform.AVFoundation.AVCaptureVideoPreviewLayer
 import platform.AVFoundation.AVLayerVideoGravityResizeAspect
 import platform.AVFoundation.AVMediaTypeVideo
+import platform.AVFoundation.AVCaptureDevicePositionBack
+import platform.AVFoundation.AVCaptureDeviceTypeBuiltInDualCamera
+import platform.AVFoundation.AVCaptureDeviceTypeBuiltInDualWideCamera
+import platform.AVFoundation.AVCaptureDeviceTypeBuiltInTripleCamera
+import platform.AVFoundation.AVCaptureDeviceTypeBuiltInUltraWideCamera
+import platform.AVFoundation.AVCaptureDeviceTypeBuiltInWideAngleCamera
+import platform.AVFoundation.AVCaptureExposureModeContinuousAutoExposure
+import platform.AVFoundation.AVCaptureFocusModeContinuousAutoFocus
+import platform.AVFoundation.constituentDevices
+import platform.AVFoundation.defaultDeviceWithDeviceType
+import platform.AVFoundation.deviceType
+import platform.AVFoundation.exposureMode
+import platform.AVFoundation.focusMode
+import platform.AVFoundation.isExposureModeSupported
+import platform.AVFoundation.isFocusModeSupported
 import platform.AVFoundation.requestAccessForMediaType
+import platform.AVFoundation.videoZoomFactor
+import platform.AVFoundation.virtualDeviceSwitchOverVideoZoomFactors
 import platform.CoreGraphics.CGRectMake
 import platform.CoreMedia.CMSampleBufferGetImageBuffer
 import platform.CoreMedia.CMSampleBufferRef
@@ -57,6 +74,7 @@ import platform.CoreVideo.kCVPixelBufferLock_ReadOnly
 import platform.CoreVideo.kCVPixelBufferPixelFormatTypeKey
 import platform.CoreVideo.kCVPixelFormatType_32BGRA
 import platform.Foundation.CFBridgingRelease
+import platform.Foundation.NSNumber
 import platform.CoreFoundation.CFRetain
 import platform.QuartzCore.CATransaction
 import platform.UIKit.UIView
@@ -69,7 +87,7 @@ private enum class CameraAccess { Asking, Allowed, Denied }
 
 @Composable
 internal fun AvCameraPreview(modifier: Modifier, onFrame: (() -> RgbImage) -> Unit) {
-    val device = remember { AVCaptureDevice.defaultDeviceWithMediaType(AVMediaTypeVideo) }
+    val device = remember { backCamera() }
     var access by remember { mutableStateOf(CameraAccess.Asking) }
     LaunchedEffect(Unit) {
         val allowed = suspendCancellableCoroutine { continuation ->
@@ -114,6 +132,20 @@ private class PreviewView(session: AVCaptureSession) : UIView(CGRectMake(0.0, 0.
     }
 }
 
+/**
+ * A camera made of several lenses comes first, because it can change lens by itself. The main lens of a recent
+ * iPhone can't focus closer than about 20 cm, and the ultra-wide lens takes over below that.
+ */
+private fun backCamera(): AVCaptureDevice? =
+    listOf(
+        AVCaptureDeviceTypeBuiltInTripleCamera,
+        AVCaptureDeviceTypeBuiltInDualWideCamera,
+        AVCaptureDeviceTypeBuiltInDualCamera,
+        AVCaptureDeviceTypeBuiltInWideAngleCamera,
+    ).firstNotNullOfOrNull {
+        AVCaptureDevice.defaultDeviceWithDeviceType(it, AVMediaTypeVideo, AVCaptureDevicePositionBack)
+    } ?: AVCaptureDevice.defaultDeviceWithMediaType(AVMediaTypeVideo)
+
 private class CameraSession(device: AVCaptureDevice, onFrame: (() -> RgbImage) -> Unit) {
     val session = AVCaptureSession()
 
@@ -139,6 +171,7 @@ private class CameraSession(device: AVCaptureDevice, onFrame: (() -> RgbImage) -
         if (session.canAddOutput(output)) session.addOutput(output)
         output.connectionWithMediaType(AVMediaTypeVideo)?.videoOrientation = AVCaptureVideoOrientationPortrait
         session.commitConfiguration()
+        device.focusAndZoom() // Last, because a new format or preset resets the zoom.
     }
 
     fun start() = dispatch_async(sessionQueue) { session.startRunning() }
@@ -146,13 +179,30 @@ private class CameraSession(device: AVCaptureDevice, onFrame: (() -> RgbImage) -
     fun stop() = dispatch_async(sessionQueue) { session.stopRunning() }
 }
 
-/** Thin barcode bars need more pixels than the photo preset gives. Keeps the preset if the phone has no such format. */
+/** Thin barcode bars need more pixels than the photo preset gives. Keeps the preset if there is no better format. */
 private fun AVCaptureDevice.useSharperFrames() {
-    val format = formats.filterIsInstance<AVCaptureDeviceFormat>().firstOrNull {
-        CMVideoFormatDescriptionGetDimensions(it.formatDescription).useContents { width == 1920 && height == 1440 }
-    } ?: return
+    val format = formats.filterIsInstance<AVCaptureDeviceFormat>()
+        .filter { it.width <= 2592 && it.width * 3 == it.height * 4 }
+        .maxByOrNull { it.width } ?: return
     if (!lockForConfiguration(null)) return
     activeFormat = format // Also switches the session from its preset to this format.
+    unlockForConfiguration()
+}
+
+private val AVCaptureDeviceFormat.width get() = CMVideoFormatDescriptionGetDimensions(formatDescription).useContents { width }
+private val AVCaptureDeviceFormat.height get() = CMVideoFormatDescriptionGetDimensions(formatDescription).useContents { height }
+
+private fun AVCaptureDevice.focusAndZoom() {
+    if (!lockForConfiguration(null)) return
+    if (isFocusModeSupported(AVCaptureFocusModeContinuousAutoFocus)) focusMode = AVCaptureFocusModeContinuousAutoFocus
+    if (isExposureModeSupported(AVCaptureExposureModeContinuousAutoExposure)) {
+        exposureMode = AVCaptureExposureModeContinuousAutoExposure
+    }
+    // Zoom 1 is the widest lens. When that is the ultra-wide, the usual "1x" view starts where the main lens takes over.
+    val widest = constituentDevices.firstOrNull() as? AVCaptureDevice
+    if (widest?.deviceType == AVCaptureDeviceTypeBuiltInUltraWideCamera) {
+        (virtualDeviceSwitchOverVideoZoomFactors.firstOrNull() as? NSNumber)?.let { videoZoomFactor = it.doubleValue }
+    }
     unlockForConfiguration()
 }
 
