@@ -47,6 +47,7 @@ import platform.CoreGraphics.CGSizeMake
 import platform.CoreGraphics.kCGBitmapByteOrder32Little
 import platform.Foundation.NSData
 import platform.Foundation.NSError
+import platform.Foundation.NSProcessInfo
 import platform.Foundation.create
 import platform.UIKit.UIGraphicsPopContext
 import platform.UIKit.UIGraphicsPushContext
@@ -55,6 +56,7 @@ import platform.CoreGraphics.CGContextScaleCTM
 import platform.CoreGraphics.CGContextTranslateCTM
 import platform.Vision.VNBarcodeObservation
 import platform.Vision.VNDetectBarcodesRequest
+import platform.Vision.VNDetectBarcodesRequestRevision2
 import platform.Vision.VNImageRequestHandler
 import platform.Vision.VNRecognizeTextRequest
 import platform.Vision.VNRecognizedText
@@ -175,11 +177,25 @@ private class VisionTextReader : TextReader {
     }
 }
 
+private val isSimulator = NSProcessInfo.processInfo.environment.containsKey("SIMULATOR_UDID")
+
 private class VisionCodeReader : CodeReader {
     override suspend fun read(image: RgbImage): List<ScannedCode> =
-        image.perform(VNDetectBarcodesRequest()).filterIsInstance<VNBarcodeObservation>().mapNotNull { found ->
+        image.perform(newRequest()).filterIsInstance<VNBarcodeObservation>().mapNotNull { found ->
             found.payloadStringValue?.let { ScannedCode(it, formatName(found.symbology), found.toQuad(image)) }
         }
+
+    /**
+     * The iOS 26 simulator can't run Vision's barcode models on its GPU: it fails with "Could not create
+     * inference context", or finds nothing. Revision 2 on the CPU works.
+     * It only reports a flat line across the bars, though. Phones use Vision's default, which gives all four corners.
+     */
+    private fun newRequest() = VNDetectBarcodesRequest().apply {
+        if (isSimulator) {
+            revision = VNDetectBarcodesRequestRevision2
+            usesCPUOnly = true
+        }
+    }
 
     private fun formatName(symbology: String?): String = when (val name = symbology?.removePrefix("VNBarcodeSymbology")) {
         null -> "Barcode"

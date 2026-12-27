@@ -199,7 +199,7 @@
 					"$(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)",
 				);
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CADisableMinimumFrameDurationOnPhone = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "OCR Scanner";
 				INFOPLIST_KEY_NSCameraUsageDescription = "The camera is used to read text and barcodes.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -213,6 +213,9 @@
 					"-lc++",
 					"-framework",
 					CoreML,
+					"-framework",
+					Network,
+					"-lsqlite3",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = dev.ocrscanner;
 				PRODUCT_NAME = "OCR Scanner";
@@ -232,7 +235,7 @@
 					"$(SRCROOT)/../shared/build/xcode-frameworks/$(CONFIGURATION)/$(SDK_NAME)",
 				);
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CADisableMinimumFrameDurationOnPhone = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "OCR Scanner";
 				INFOPLIST_KEY_NSCameraUsageDescription = "The camera is used to read text and barcodes.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -246,6 +249,9 @@
 					"-lc++",
 					"-framework",
 					CoreML,
+					"-framework",
+					Network,
+					"-lsqlite3",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = dev.ocrscanner;
 				PRODUCT_NAME = "OCR Scanner";
