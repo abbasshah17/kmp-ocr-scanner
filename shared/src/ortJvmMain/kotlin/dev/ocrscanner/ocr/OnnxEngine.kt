@@ -11,6 +11,7 @@ import java.nio.FloatBuffer
 class OnnxEngine(private val threads: Int = 4, private val pathOf: suspend (ModelFile) -> String) : InferenceEngine {
     override suspend fun open(model: ModelFile): ModelSession {
         val environment = OrtEnvironment.getEnvironment()
+        environment.setTelemetry(false) // On by default.
         val path = pathOf(model)
         val session = OrtSession.SessionOptions().use { options ->
             options.setIntraOpNumThreads(threads)

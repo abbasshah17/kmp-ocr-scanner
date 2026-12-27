@@ -43,6 +43,7 @@ OcrSession *ocr_session_open(const char *path, int threads, char *error, size_t 
     OrtAllocator *allocator = NULL;
     char *name = NULL;
     int ok = !failed(ort->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "ocr", &s->env), error, error_size) &&
+             !failed(ort->DisableTelemetryEvents(s->env), error, error_size) && // On by default.
              !failed(ort->CreateSessionOptions(&options), error, error_size) &&
              !failed(ort->SetIntraOpNumThreads(options, threads), error, error_size) &&
              !failed(ort->CreateSession(s->env, path, options, &s->session), error, error_size) &&

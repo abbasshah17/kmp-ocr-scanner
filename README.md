@@ -61,6 +61,8 @@ Everything in steps 1 to 4 is shared, except the camera and the call that runs a
 
 - **iOS goes Kotlin, Swift, C.** The shared framework then builds without ONNX Runtime, and the C layer can be tested
   without a Mac. Tensors cross as `Data`, because Swift reads a Kotlin `FloatArray` one call at a time.
+- **Usage reporting.** ONNX Runtime reports usage to Microsoft by default, so the app turns that off. ML Kit on Android
+  has its own reporting to Google, which is still on. Images are only read on the phone.
 - **English only.** The model knows 18,708 characters. The decoder only allows printable ASCII, so a smudge can't
   become a character from another script.
 - **Vision's language correction is off.** It is made for prose, and labels are mostly codes.
