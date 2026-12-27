@@ -7,6 +7,8 @@ import android.graphics.Matrix
 import android.graphics.Point
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -41,8 +43,10 @@ class AndroidScannerPlatform(private val context: Context) : ScannerPlatform {
         checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size)) { "Unreadable image" }.toRgbImage()
     }
 
+    override fun toImageBitmap(image: RgbImage): ImageBitmap = image.toBitmap().asImageBitmap()
+
     @Composable
-    override fun CameraPreview(modifier: Modifier, onFrame: (RgbImage) -> Unit) = CameraXPreview(modifier, onFrame)
+    override fun CameraPreview(modifier: Modifier, onFrame: (() -> RgbImage) -> Unit) = CameraXPreview(modifier, onFrame)
 
     /** ONNX Runtime needs a real file, and assets live inside the APK. Copies again after an app update. */
     private suspend fun extractModel(model: ModelFile): String = withContext(Dispatchers.IO) {
@@ -77,8 +81,9 @@ internal fun Bitmap.rotated(degrees: Int): Bitmap =
     if (degrees == 0) this
     else Bitmap.createBitmap(this, 0, 0, width, height, Matrix().apply { postRotate(degrees.toFloat()) }, true)
 
-private fun RgbImage.toInputImage(): InputImage =
-    InputImage.fromBitmap(Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888), 0)
+private fun RgbImage.toBitmap(): Bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+
+private fun RgbImage.toInputImage(): InputImage = InputImage.fromBitmap(toBitmap(), 0)
 
 private fun Array<Point>.toQuad(): Quad? {
     if (size != 4) return null

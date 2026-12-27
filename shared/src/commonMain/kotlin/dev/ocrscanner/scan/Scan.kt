@@ -4,21 +4,15 @@ import dev.ocrscanner.image.Quad
 import dev.ocrscanner.image.RgbImage
 import kotlin.time.Duration
 import kotlin.time.measureTimedValue
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 
 data class TextLine(val text: String, val confidence: Float, val box: Quad)
 
 data class ScannedCode(val value: String, val format: String, val box: Quad?)
 
-data class ScanResult(
-    val lines: List<TextLine>,
-    val codes: List<ScannedCode>,
-    val imageWidth: Int,
-    val imageHeight: Int,
-    val textTime: Duration,
-    val codeTime: Duration,
-)
+/** What one frame held. The frame is kept because boxes only make sense on the picture they came from. */
+class TextScan(val image: RgbImage, val lines: List<TextLine>, val time: Duration)
+
+class CodeScan(val image: RgbImage, val codes: List<ScannedCode>, val time: Duration)
 
 interface TextReader {
     val name: String
@@ -31,13 +25,14 @@ interface CodeReader {
     suspend fun close() {}
 }
 
-/** Reads text and barcodes at the same time. If one fails or the caller is cancelled, both stop. */
-suspend fun scan(image: RgbImage, textReader: TextReader, codeReader: CodeReader): ScanResult = coroutineScope {
-    val text = async { measureTimedValue { textReader.read(image) } }
-    val codes = async { measureTimedValue { codeReader.read(image) } }
-    val (lines, textTime) = text.await()
-    val (found, codeTime) = codes.await()
-    ScanResult(lines, found.map(ScannedCode::normalized), image.width, image.height, textTime, codeTime)
+suspend fun TextReader.scan(image: RgbImage): TextScan {
+    val (lines, time) = measureTimedValue { read(image) }
+    return TextScan(image, lines, time)
+}
+
+suspend fun CodeReader.scan(image: RgbImage): CodeScan {
+    val (codes, time) = measureTimedValue { read(image) }
+    return CodeScan(image, codes.map(ScannedCode::normalized), time)
 }
 
 /** UPC-A is EAN-13 with a leading zero. Platforms disagree on which to report, so use UPC-A. */

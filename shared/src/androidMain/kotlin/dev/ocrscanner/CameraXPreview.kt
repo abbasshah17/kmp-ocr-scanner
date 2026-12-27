@@ -35,7 +35,7 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.awaitCancellation
 
 @Composable
-internal fun CameraXPreview(modifier: Modifier, onFrame: (RgbImage) -> Unit) {
+internal fun CameraXPreview(modifier: Modifier, onFrame: (() -> RgbImage) -> Unit) {
     val context = LocalContext.current
     var allowed by remember {
         mutableStateOf(
@@ -67,17 +67,20 @@ internal fun CameraXPreview(modifier: Modifier, onFrame: (RgbImage) -> Unit) {
         // Preview and analysis share a shape, so boxes found in a frame line up with the preview.
         val preview = Preview.Builder().setResolutionSelector(fourByThree().build()).build()
             .apply { surfaceProvider = previewView.surfaceProvider }
+        // Thin barcode bars need the extra pixels. The text detector scales the frame down itself.
         val analysis = ImageAnalysis.Builder()
             .setResolutionSelector(
                 fourByThree().setResolutionStrategy(
-                    ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
+                    ResolutionStrategy(Size(1920, 1440), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
                 ).build(),
             )
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
         analysis.setAnalyzer(analysisThread) { proxy ->
             // Closing the proxy returns its buffer to the camera. Without it, frames stop arriving.
-            proxy.use { currentOnFrame(it.toBitmap().rotated(it.imageInfo.rotationDegrees).toRgbImage()) }
+            proxy.use { frame ->
+                currentOnFrame { frame.toBitmap().rotated(frame.imageInfo.rotationDegrees).toRgbImage() }
+            }
         }
         try {
             provider.unbindAll()

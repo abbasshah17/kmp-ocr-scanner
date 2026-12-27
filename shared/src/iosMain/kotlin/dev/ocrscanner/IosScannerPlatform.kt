@@ -4,6 +4,8 @@ package dev.ocrscanner
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import dev.ocrscanner.image.PointF
 import dev.ocrscanner.image.Quad
 import dev.ocrscanner.image.RgbImage
@@ -27,6 +29,10 @@ import kotlinx.cinterop.value
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
 import platform.CoreGraphics.CGBitmapContextCreate
 import platform.CoreGraphics.CGBitmapContextCreateImage
 import platform.CoreGraphics.CGColorSpaceCreateDeviceRGB
@@ -56,6 +62,7 @@ import platform.Vision.VNRecognizedTextObservation
 import platform.Vision.VNRectangleObservation
 import platform.Vision.VNRequest
 import platform.Vision.VNRequestTextRecognitionLevelAccurate
+import platform.posix.memcpy
 
 class IosScannerPlatform(runtime: OnnxRuntimeBridge) : ScannerPlatform {
     override val inferenceEngine: InferenceEngine = IosInferenceEngine(runtime)
@@ -71,8 +78,18 @@ class IosScannerPlatform(runtime: OnnxRuntimeBridge) : ScannerPlatform {
         }
     }
 
+    override fun toImageBitmap(image: RgbImage): ImageBitmap {
+        val rowBytes = image.width * 4
+        val bytes = ByteArray(rowBytes * image.height)
+        image.pixels.usePinned { from ->
+            bytes.usePinned { to -> memcpy(to.addressOf(0), from.addressOf(0), bytes.size.toULong()) }
+        }
+        val info = ImageInfo(image.width, image.height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+        return Image.makeRaster(info, bytes, rowBytes).toComposeImageBitmap()
+    }
+
     @Composable
-    override fun CameraPreview(modifier: Modifier, onFrame: (RgbImage) -> Unit) = AvCameraPreview(modifier, onFrame)
+    override fun CameraPreview(modifier: Modifier, onFrame: (() -> RgbImage) -> Unit) = AvCameraPreview(modifier, onFrame)
 }
 
 /** One 32-bit little-endian pixel is B, G, R, A in memory, which is what a Kotlin ARGB Int looks like. */

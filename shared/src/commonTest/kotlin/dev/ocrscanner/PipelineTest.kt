@@ -1,8 +1,12 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package dev.ocrscanner
 
+import dev.ocrscanner.image.ImageFit
 import dev.ocrscanner.image.PointF
 import dev.ocrscanner.image.Quad
 import dev.ocrscanner.image.RgbImage
+import dev.ocrscanner.image.indexOfNearest
 import dev.ocrscanner.ocr.CtcDecoder
 import dev.ocrscanner.ocr.FloatTensor
 import dev.ocrscanner.ocr.InferenceEngine
@@ -13,22 +17,22 @@ import dev.ocrscanner.ocr.TextBoxes
 import dev.ocrscanner.ocr.convexHull
 import dev.ocrscanner.ocr.inReadingOrder
 import dev.ocrscanner.ocr.smallestRect
-import dev.ocrscanner.scan.CodeReader
+import dev.ocrscanner.scan.FrameGate
 import dev.ocrscanner.scan.ScannedCode
-import dev.ocrscanner.scan.TextLine
-import dev.ocrscanner.scan.TextReader
 import dev.ocrscanner.scan.normalized
-import dev.ocrscanner.scan.scan
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 class PipelineTest {
@@ -88,23 +92,45 @@ class PipelineTest {
     }
 
     @Test
-    fun aFailingBarcodeReaderCancelsTheTextReader() = runTest {
-        var textCancelled = false
-        val started = CompletableDeferred<Unit>()
-        val text = object : TextReader {
-            override val name = "never finishes"
-            override suspend fun read(image: RgbImage): List<TextLine> = try {
-                started.complete(Unit)
-                awaitCancellation()
-            } finally {
-                textCancelled = true
-            }
-        }
-        val codes = object : CodeReader {
-            override suspend fun read(image: RgbImage): List<ScannedCode> { started.await(); error("camera lost") }
-        }
-        assertFailsWith<IllegalStateException> { scan(blank(), text, codes) }
-        assertTrue(textCancelled)
+    fun frameGateOnlyTakesAFrameWhenAReaderIsWaiting() = runTest {
+        val gate = FrameGate()
+        var copied = 0
+        val offer = { gate.offer { copied++; blank() } }
+        offer()
+        assertEquals(0, copied, "nobody is waiting yet")
+        val frame = async { gate.next() }
+        runCurrent()
+        offer()
+        offer()
+        frame.await()
+        assertEquals(1, copied)
+    }
+
+    @Test
+    fun frameGateSkipsAFrameLeftByACancelledWait() = runTest {
+        val gate = FrameGate()
+        val abandoned = launch { gate.next() }
+        runCurrent()
+        gate.offer { blank() }
+        abandoned.cancel()
+        runCurrent()
+        val fresh = blank()
+        val frame = async { gate.next() }
+        runCurrent()
+        gate.offer { fresh }
+        assertSame(fresh, frame.await())
+    }
+
+    @Test
+    fun aTapFindsTheBoxUnderItOrJustBesideIt() {
+        val fit = ImageFit(RgbImage(100, 100, IntArray(10_000)), 400f, 200f) // Twice the size, 100 empty on each side.
+        assertEquals(PointF(100f, 0f), fit.toView(PointF(0f, 0f)))
+        assertEquals(PointF(50f, 50f), fit.toImage(PointF(200f, 100f)))
+
+        val boxes = listOf(Quad.ofRect(0f, 0f, 90f, 90f), null, Quad.ofRect(40f, 40f, 60f, 60f))
+        assertEquals(2, boxes.indexOfNearest(PointF(50f, 50f), 5f), "the smaller of two nested boxes")
+        assertEquals(0, boxes.indexOfNearest(PointF(93f, 50f), 5f), "slightly outside")
+        assertEquals(null, boxes.indexOfNearest(PointF(99f, 50f), 5f))
     }
 
     @Test

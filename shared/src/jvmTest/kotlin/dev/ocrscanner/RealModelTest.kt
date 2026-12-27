@@ -3,7 +3,8 @@ package dev.ocrscanner
 import dev.ocrscanner.image.RgbImage
 import dev.ocrscanner.ocr.OnnxEngine
 import dev.ocrscanner.ocr.PaddleTextReader
-import dev.ocrscanner.scan.ScanResult
+import dev.ocrscanner.scan.ScannedCode
+import dev.ocrscanner.scan.TextLine
 import dev.ocrscanner.scan.scan
 import java.io.File
 import javax.imageio.ImageIO
@@ -17,6 +18,8 @@ import kotlinx.coroutines.runBlocking
 class RealModelTest {
     private val files = File("src/commonMain/composeResources/files")
 
+    private class ScanResult(val lines: List<TextLine>, val codes: List<ScannedCode>)
+
     private fun scanLabel(name: String): ScanResult = runBlocking {
         val reader = PaddleTextReader(
             engine = OnnxEngine { File(files, it.fileName).path },
@@ -26,11 +29,14 @@ class RealModelTest {
         val image = ImageIO.read(checkNotNull(javaClass.getResource("/$name")))
         val pixels = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
         try {
-            scan(RgbImage(image.width, image.height, pixels), reader, ZxingCodeReader())
+            val frame = RgbImage(image.width, image.height, pixels)
+            val text = reader.scan(frame)
+            val codes = ZxingCodeReader().scan(frame)
+            println("== $name: text ${text.time}, codes ${codes.time}")
+            ScanResult(text.lines, codes.codes)
         } finally {
             reader.close()
         }.also { result ->
-            println("== $name: text ${result.textTime}, codes ${result.codeTime}")
             result.lines.forEach { println("${(it.confidence * 100).toInt()}%  ${it.text}") }
             result.codes.forEach { println("[${it.format}] ${it.value}") }
         }

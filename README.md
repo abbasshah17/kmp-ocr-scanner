@@ -17,7 +17,8 @@ Android starts at API 24 because ONNX Runtime 1.32.0 and CameraX 1.7.0 both requ
 
 You need JDK 21 or later and the Android SDK.
 
-**Tests on a computer**, including the real model on three made-up labels:
+**Tests on a computer**, including the real model on three made-up labels. Pictures of the screen go to
+`shared/build/screens`:
 
     ./gradlew :shared:jvmTest
 
@@ -37,11 +38,14 @@ failing since November 2026 (microsoft/onnxruntime#34408).
 
 ## How a scan works
 
-1. The camera hands over a frame. `FrameGate` keeps only the newest one, so a slow model skips frames and never queues them.
-2. `scan()` reads text and barcodes at the same time in one coroutine scope. If one fails, the other is cancelled.
+1. The camera offers its frames. `FrameGate` only takes one when a reader is free, so a slow model never builds a queue
+   and unused frames are never copied.
+2. Text and barcodes are read in separate loops. Text is much slower, and tied to it, a barcode would only get one
+   chance per text read.
 3. `PaddleTextReader` resizes the frame, runs the detector, turns its probability map into rotated boxes, straightens
    each box, runs the recognizer, and decodes the result.
-4. Compose draws the boxes and the text.
+4. Compose draws numbered boxes on the picture and the same numbers in the list. Tapping either one highlights the
+   other, and freezes the camera on the frame the result came from.
 
 Everything in steps 1 to 4 is shared, except the camera and the call that runs a model.
 

@@ -55,6 +55,10 @@ kotlin {
                 implementation(libs.mlkit.text)
             }
         }
+        // Draws the real screen on a computer, with a pretend camera.
+        jvmTest.dependencies {
+            implementation(libs.compose.ui.test)
+        }
         jvmMain {
             dependsOn(ortJvmMain)
             dependencies {
