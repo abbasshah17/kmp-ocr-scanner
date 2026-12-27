@@ -1,0 +1,173 @@
+@file:OptIn(ExperimentalForeignApi::class)
+
+package dev.ocrscanner
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.viewinterop.UIKitView
+import dev.ocrscanner.image.RgbImage
+import kotlin.coroutines.resume
+import kotlinx.cinterop.CValue
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.autoreleasepool
+import kotlinx.cinterop.plus
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.suspendCancellableCoroutine
+import platform.AVFoundation.AVCaptureConnection
+import platform.AVFoundation.AVCaptureDevice
+import platform.AVFoundation.AVCaptureDeviceInput
+import platform.AVFoundation.AVCaptureOutput
+import platform.AVFoundation.AVCaptureSession
+import platform.AVFoundation.AVCaptureSessionPresetPhoto
+import platform.AVFoundation.AVCaptureVideoDataOutput
+import platform.AVFoundation.AVCaptureVideoDataOutputSampleBufferDelegateProtocol
+import platform.AVFoundation.AVCaptureVideoOrientationPortrait
+import platform.AVFoundation.AVCaptureVideoPreviewLayer
+import platform.AVFoundation.AVLayerVideoGravityResizeAspect
+import platform.AVFoundation.AVMediaTypeVideo
+import platform.AVFoundation.requestAccessForMediaType
+import platform.CoreGraphics.CGRect
+import platform.CoreGraphics.CGRectMake
+import platform.CoreMedia.CMSampleBufferGetImageBuffer
+import platform.CoreMedia.CMSampleBufferRef
+import platform.CoreVideo.CVPixelBufferGetBaseAddress
+import platform.CoreVideo.CVPixelBufferGetBytesPerRow
+import platform.CoreVideo.CVPixelBufferGetHeight
+import platform.CoreVideo.CVPixelBufferGetWidth
+import platform.CoreVideo.CVPixelBufferLockBaseAddress
+import platform.CoreVideo.CVPixelBufferUnlockBaseAddress
+import platform.CoreVideo.kCVPixelBufferLock_ReadOnly
+import platform.CoreVideo.kCVPixelBufferPixelFormatTypeKey
+import platform.CoreVideo.kCVPixelFormatType_32BGRA
+import platform.Foundation.CFBridgingRelease
+import platform.CoreFoundation.CFRetain
+import platform.QuartzCore.CATransaction
+import platform.UIKit.UIView
+import platform.darwin.NSObject
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_queue_create
+import platform.posix.memcpy
+
+private enum class CameraAccess { Asking, Allowed, Denied }
+
+@Composable
+internal fun AvCameraPreview(modifier: Modifier, onFrame: (RgbImage) -> Unit) {
+    val device = remember { AVCaptureDevice.defaultDeviceWithMediaType(AVMediaTypeVideo) }
+    var access by remember { mutableStateOf(CameraAccess.Asking) }
+    LaunchedEffect(Unit) {
+        val allowed = suspendCancellableCoroutine { continuation ->
+            AVCaptureDevice.requestAccessForMediaType(AVMediaTypeVideo) { if (continuation.isActive) continuation.resume(it) }
+        }
+        access = if (allowed) CameraAccess.Allowed else CameraAccess.Denied
+    }
+    val message = when {
+        device == null -> "This device has no camera. Use the sample image."
+        access == CameraAccess.Denied -> "Allow camera access in Settings to scan."
+        else -> null
+    }
+    if (device == null || access != CameraAccess.Allowed) {
+        Box(modifier, Alignment.Center) { message?.let { Text(it, color = Color.White) } }
+        return
+    }
+
+    val currentOnFrame by rememberUpdatedState(onFrame)
+    val camera = remember { CameraSession(device) { currentOnFrame(it) } }
+    DisposableEffect(camera) {
+        camera.start()
+        onDispose(camera::stop)
+    }
+    UIKitView(factory = { PreviewView(camera.session) }, modifier = modifier)
+}
+
+private class PreviewView(session: AVCaptureSession) : UIView(CGRectMake(0.0, 0.0, 0.0, 0.0)) {
+    private val previewLayer = AVCaptureVideoPreviewLayer(session = session).apply {
+        videoGravity = AVLayerVideoGravityResizeAspect
+    }
+
+    init {
+        layer.addSublayer(previewLayer)
+    }
+
+    override fun layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        previewLayer.frame = bounds
+        CATransaction.commit()
+    }
+}
+
+private class CameraSession(device: AVCaptureDevice, onFrame: (RgbImage) -> Unit) {
+    val session = AVCaptureSession()
+
+    // startRunning blocks, and AVFoundation wants one queue for setup, so neither belongs on the main thread.
+    private val sessionQueue = dispatch_queue_create("dev.ocrscanner.session", null)
+    private val frameQueue = dispatch_queue_create("dev.ocrscanner.frames", null)
+
+    // AVCaptureVideoDataOutput keeps only a weak reference to its delegate. This one keeps it alive.
+    private val receiver = FrameReceiver(onFrame)
+
+    init {
+        session.beginConfiguration()
+        session.sessionPreset = AVCaptureSessionPresetPhoto // 4:3, with preview-sized video frames
+        AVCaptureDeviceInput.deviceInputWithDevice(device, null)
+            ?.let { if (session.canAddInput(it)) session.addInput(it) }
+        val output = AVCaptureVideoDataOutput().apply {
+            val formatKey = CFBridgingRelease(CFRetain(kCVPixelBufferPixelFormatTypeKey))
+            videoSettings = mapOf(formatKey to kCVPixelFormatType_32BGRA)
+            alwaysDiscardsLateVideoFrames = true
+            setSampleBufferDelegate(receiver, frameQueue)
+        }
+        if (session.canAddOutput(output)) session.addOutput(output)
+        output.connectionWithMediaType(AVMediaTypeVideo)?.videoOrientation = AVCaptureVideoOrientationPortrait
+        session.commitConfiguration()
+    }
+
+    fun start() = dispatch_async(sessionQueue) { session.startRunning() }
+
+    fun stop() = dispatch_async(sessionQueue) { session.stopRunning() }
+}
+
+private class FrameReceiver(private val onFrame: (RgbImage) -> Unit) :
+    NSObject(), AVCaptureVideoDataOutputSampleBufferDelegateProtocol {
+
+    override fun captureOutput(
+        output: AVCaptureOutput, didOutputSampleBuffer: CMSampleBufferRef?, fromConnection: AVCaptureConnection,
+    ) {
+        autoreleasepool {
+            val buffer = CMSampleBufferGetImageBuffer(didOutputSampleBuffer) ?: return
+            // The camera reuses this memory, so copy the pixels out and return it quickly.
+            CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
+            val frame = try {
+                val width = CVPixelBufferGetWidth(buffer).toInt()
+                val height = CVPixelBufferGetHeight(buffer).toInt()
+                val stride = CVPixelBufferGetBytesPerRow(buffer).toLong()
+                val base = CVPixelBufferGetBaseAddress(buffer)?.reinterpret<kotlinx.cinterop.ByteVar>() ?: return
+                val pixels = IntArray(width * height)
+                pixels.usePinned { pinned ->
+                    // Rows can have padding at the end, so copy them one at a time.
+                    for (y in 0 until height) {
+                        memcpy(pinned.addressOf(y * width), base + y * stride, (width * 4).toULong())
+                    }
+                }
+                RgbImage(width, height, pixels)
+            } finally {
+                CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
+            }
+            onFrame(frame)
+        }
+    }
+}
