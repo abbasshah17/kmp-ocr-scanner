@@ -8,7 +8,8 @@ plugins {
 kotlin {
     android {
         namespace = "dev.ocrscanner.shared"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
+        // Compose 1.13 needs the 37.1 APIs.
+        compileSdk { version = release(libs.versions.android.compileSdk.get().toInt()) { minorApiLevel = 1 } }
         minSdk = libs.versions.android.minSdk.get().toInt()
         androidResources { enable = true }
     }
